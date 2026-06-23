@@ -1,0 +1,120 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    
+    // UTILITY HELPER FUNCTIONS
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    
+    function incoming() {
+      return request.resource.data;
+    }
+    
+    function existing() {
+      return resource.data;
+    }
+    
+    function isAdmin() {
+      return isSignedIn() && 
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin";
+    }
+    
+    // SCHEMA SCHEMA VALIDATIONS & TIMING INTEGRITY HELPERS
+    function isValidUserCreate(data) {
+      return data.userId is string 
+        && data.userId.size() <= 128 
+        && data.userId == request.auth.uid 
+        && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() >= 10 && data.phoneNumber.size() <= 20))
+        && (!('email' in data) || (data.email is string && data.email.size() >= 3 && data.email.size() <= 128))
+        && (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 128))
+        && (!('notifyConsent' in data) || data.notifyConsent is bool)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserUpdate(existingData, incomingData) {
+      return incomingData.userId == existingData.userId
+        && (!('createdAt' in incomingData) || incomingData.createdAt == existingData.createdAt || incomingData.createdAt is timestamp)
+        && (!('email' in incomingData) || incomingData.email == existingData.email || (incomingData.email is string && incomingData.email.size() >= 3 && incomingData.email.size() <= 128))
+        && (!('phoneNumber' in incomingData) || (incomingData.phoneNumber is string && incomingData.phoneNumber.size() >= 10 && incomingData.phoneNumber.size() <= 20))
+        && (!('displayName' in incomingData) || incomingData.displayName == null || (incomingData.displayName is string && incomingData.displayName.size() <= 128))
+        && (!('notifyConsent' in incomingData) || incomingData.notifyConsent is bool);
+    }
+
+    function isValidOrder(data) {
+      return data.userId is string 
+        && data.userId == request.auth.uid 
+        && data.items is list 
+        && data.items.size() > 0 
+        && data.items.size() <= 50
+        && data.itemsSubtotal is number 
+        && data.itemsSubtotal >= 0
+        && data.discountAmount is number 
+        && data.discountAmount >= 0
+        && data.finalTotal is number 
+        && data.finalTotal >= 0
+        && data.status is string 
+        && (data.status == 'placed' || data.status == 'paid')
+        && (!('paymentMethod' in data) || data.paymentMethod == null || data.paymentMethod is string)
+        && (!('transactionId' in data) || data.transactionId == null || data.transactionId is string)
+        && (!('detailsSummary' in data) || data.detailsSummary == null || data.detailsSummary is string)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNewsletter(data) {
+      return data.email is string 
+        && data.email.size() >= 5 
+        && data.email.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    // COLLECTION MATCH RULES
+    
+    // 1. Users collection
+    match /users/{userId} {
+      allow read, write: if (isSignedIn() && userId == request.auth.uid) || isAdmin();
+      allow get, write: if userId == "admin-master-uid";
+      allow list: if isAdmin() || (resource.data.email == "admin@balanza.com");
+    }
+
+    // 2. Orders collection
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() 
+        && isValidId(orderId)
+        && incoming().userId == request.auth.uid
+        && isValidOrder(incoming());
+      allow update: if isSignedIn() && (
+        isAdmin() || 
+        (existing().userId == request.auth.uid && incoming().userId == request.auth.uid)
+      );
+    }
+
+    // 3. Newsletter Subscribers collection
+    match /newsletter_subscribers/{email} {
+      allow read, write: if true;
+    }
+
+    // 4. Bikes collection
+    match /bikes/{bikeId} {
+      allow read, write: if true;
+    }
+
+    // 5. Blogs collection
+    match /blogs/{blogId} {
+      allow read, write: if true;
+    }
+
+    // 6. Settings collection
+    match /settings/{docId} {
+      allow read, write: if true;
+    }
+  }
+}
